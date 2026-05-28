@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Просмотр рецепта | Cantilen</title>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,300;400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css">
+    <link rel="stylesheet" href="style.css">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+    <script src="common.js"></script>
+</head>
+<body>
+<div class="page" style="max-width: 800px;">
+    <div class="app-header">
+        <div class="logo-row">
+            <div class="logo-area">
+                <div class="logo-icon"><i class="fas fa-eye"></i></div>
+                <span class="logo-text">Cantilen</span>
+            </div>
+            <div class="user-tag"><i class="fas fa-file-prescription"></i> Электронный рецепт</div>
+        </div>
+    </div>
+    <div class="main-content" id="patientContent">
+        <div style="text-align: center; padding: 40px;">Загрузка рецепта...</div>
+    </div>
+</div>
+<script>
+    function getQueryParam(param) {
+        const urlParams = new URLSearchParams(window.location.search);
+        return urlParams.get(param);
+    }
+    async function downloadPDF(elementId, filename) {
+        const element = document.getElementById(elementId);
+        if (!element) return;
+        const canvas = await html2canvas(element, { scale: 2, backgroundColor: '#ffffff' });
+        const imgData = canvas.toDataURL('image/png');
+        const { jsPDF } = window.jspdf;
+        const pdf = new jsPDF('p', 'mm', 'a4');
+        const imgWidth = 190;
+        const imgHeight = (canvas.height * imgWidth) / canvas.width;
+        pdf.addImage(imgData, 'PNG', 10, 10, imgWidth, imgHeight);
+        pdf.save(filename);
+    }
+    const code = getQueryParam('code');
+    if (!code) {
+        document.getElementById('patientContent').innerHTML = `<div class="stat-card"><h3>❌ Код рецепта не указан</h3><a href="index.html" class="btn">На главную</a></div>`;
+    } else {
+        const prescriptions = JSON.parse(localStorage.getItem('prescriptions')) || [];
+        const patients = JSON.parse(localStorage.getItem('patients')) || [];
+        const prescription = prescriptions.find(p => p.unique_code === code);
+        if (!prescription) {
+            document.getElementById('patientContent').innerHTML = `<div class="stat-card"><h3>❌ Рецепт не найден</h3><a href="index.html" class="btn">На главную</a></div>`;
+        } else {
+            const patient = patients.find(p => p.id === prescription.patient_id);
+            const today = new Date().toISOString().slice(0,10);
+            const isExpired = prescription.valid_until < today;
+            const html = `
+                <div id="prescriptionCard" class="stat-card" style="padding:20px;">
+                    <h2><i class="fas fa-prescription-bottle"></i> Рецепт №${prescription.unique_code}</h2>
+                    <hr>
+                    <p><strong>Пациент:</strong> ${patient ? patient.full_name : ''}</p>
+                    <p><strong>Дата рождения:</strong> ${patient ? patient.birth_date : ''}</p>
+                    <p><strong>Контакт:</strong> ${patient ? patient.phone : ''} / ${patient ? patient.email : ''}</p>
+                    <p><strong>Параметры:</strong></p>
+                    <ul style="margin-left: 20px;">
+                        <li>Sph: ${prescription.sph}</li>
+                        <li>Cyl: ${prescription.cyl}</li>
+                        <li>Axis: ${prescription.axis}</li>
+                        <li>Add: ${prescription.add}</li>
+                        <li>PD: ${prescription.pd}</li>
+                    </ul>
+                    <p><strong>Срок действия:</strong> до ${prescription.valid_until} ${isExpired ? '<span style="color:red;"> (Истёк)</span>' : ''}</p>
+                    <p><strong>Статус:</strong> ${prescription.status}</p>
+                    <p><strong>Врач:</strong> ID ${prescription.doctor_id}</p>
+                    <p><strong>Дата выписки:</strong> ${prescription.created_at}</p>
+                    <div style="margin-top: 20px; display: flex; gap: 12px;">
+                        <button class="btn" onclick="downloadPDF('prescriptionCard', 'recept_${prescription.unique_code}.pdf')"><i class="fas fa-download"></i> Скачать PDF</button>
+                        <button class="btn" onclick="window.print()"><i class="fas fa-print"></i> Распечатать</button>
+                        <a href="index.html" class="btn btn-outline">На главную</a>
+                    </div>
+                </div>
+            `;
+            document.getElementById('patientContent').innerHTML = html;
+            window.downloadPDF = downloadPDF;
+        }
+    }
+</script>
+</body>
+</html>

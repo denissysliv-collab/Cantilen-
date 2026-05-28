@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Панель администратора | Cantilen</title>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,300;400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css">
+    <link rel="stylesheet" href="style.css">
+    <script src="common.js"></script>
+</head>
+<body>
+<div class="page">
+    <div class="app-header">
+        <div class="logo-row">
+            <div class="logo-area">
+                <div class="logo-icon"><i class="fas fa-eye"></i></div>
+                <span class="logo-text">Cantilen Admin</span>
+            </div>
+            <div class="user-tag" id="adminUserTag"><i class="fas fa-user-shield"></i> Загрузка...</div>
+        </div>
+        <div class="nav-menu" id="adminNav">
+            <button class="nav-btn active-nav" data-view="doctors"><i class="fas fa-user-md"></i> Врачи</button>
+            <button class="nav-btn" data-view="stores"><i class="fas fa-store"></i> Салоны</button>
+            <button class="nav-btn logout-btn" data-view="logout"><i class="fas fa-sign-out-alt"></i> Выйти</button>
+        </div>
+    </div>
+    <div class="main-content" id="adminContent"></div>
+</div>
+<div id="modal" class="modal" onclick="if(event.target===this) closeModal()">
+    <div class="modal-content" id="modalContent"></div>
+</div>
+<script>
+    let currentAdmin = null;
+
+    function checkAuth() {
+        const current = getCurrentUser();
+        if (!current || current.role !== 'admin') {
+            window.location.href = 'login-admin.html';
+            return false;
+        }
+        return true;
+    }
+
+    function loadAdminProfile() {
+        if (!checkAuth()) return;
+        const users = JSON.parse(localStorage.getItem('users')) || [];
+        const current = getCurrentUser();
+        currentAdmin = users.find(u => u.id === current.id);
+        if (!currentAdmin) window.location.href = 'login-admin.html';
+        else document.getElementById('adminUserTag').innerHTML = `<i class="fas fa-user-shield"></i> ${currentAdmin.full_name}`;
+    }
+
+    function renderAdminView(view) {
+        const container = document.getElementById('adminContent');
+        if (view === 'doctors') renderDoctors(container);
+        else if (view === 'stores') renderStores(container);
+        else if (view === 'logout') logout();
+    }
+
+    // === УПРАВЛЕНИЕ ВРАЧАМИ ===
+    function renderDoctors(container) {
+        let doctors = getDoctors();
+        let sortColumn = 'id';
+        let sortDirection = 'asc';
+        let searchTerm = '';
+
+        function renderTable() {
+            let filtered = doctors.filter(d => {
+                return d.full_name.toLowerCase().includes(searchTerm) || d.email.toLowerCase().includes(searchTerm);
+            });
+            filtered.sort((a,b) => {
+                let aVal = a[sortColumn], bVal = b[sortColumn];
+                if (sortColumn === 'full_name') { aVal = a.full_name; bVal = b.full_name; }
+                if (sortColumn === 'id') { aVal = a.id; bVal = b.id; }
+                if (sortColumn === 'email') { aVal = a.email; bVal = b.email; }
+                if (aVal < bVal) return sortDirection === 'asc' ? -1 : 1;
+                if (aVal > bVal) return sortDirection === 'asc' ? 1 : -1;
+                return 0;
+            });
+            const tbody = document.querySelector('#doctorsTable tbody');
+            tbody.innerHTML = filtered.map(d => `
+                <tr>
+                    <td>${d.id}</td>
+                    <td>${d.full_name}</td>
+                    <td>${d.email}</td>
+                    <td>${d.specialization || '—'}</td>
+                    <td>${d.clinic || '—'}</td>
+                    <td><span class="badge ${d.is_active ? 'badge-success' : 'badge-danger'}">${d.is_active ? 'Активен' : 'Заблокирован'}</span></td>
+                    <td>
+                        <button class="btn-outline btn" style="padding:4px 12px;" onclick="editDoctor(${d.id})"><i class="fas fa-edit"></i></button>
+                        <button class="btn-outline btn" style="padding:4px 12px; margin-left:8px;" onclick="toggleDoctor(${d.id}, ${!d.is_active})"><i class="fas ${d.is_active ? 'fa-ban' : 'fa-check-circle'}"></i></button>
+                    </td>
+                </table>
+            `).join('');
+            updateSortIndicators();
+        }
+
+        function updateSortIndicators() {
+            document.querySelectorAll('#doctorsTable th').forEach(th => {
+                th.classList.remove('sorted-asc', 'sorted-desc');
+                if (th.dataset.sort === sortColumn) {
+                    th.classList.add(sortDirection === 'asc' ? 'sorted-asc' : 'sorted-desc');
+                }
+            });
+        }
+
+        const html = `<div class="flex-between"><h2><i class="fas fa-user-md"></i> Врачи</h2><button class="btn" id="addDoctorBtn">+ Добавить врача</button></div>
+        <div style="margin:20px 0;"><input type="text" id="searchDoctors" placeholder="Поиск по имени или email..." style="max-width:300px;"></div>
+        <div class="table-wrapper"><table id="doctorsTable"><thead><tr><th data-sort="id">ID</th><th data-sort="full_name">ФИО</th><th data-sort="email">Email</th><th>Специализация</th><th>Клиника</th><th>Статус</th><th>Действия</th></td></thead><tbody></tbody></table></div>`;
+        container.innerHTML = html;
+        const searchInput = document.getElementById('searchDoctors');
+        searchInput.addEventListener('input', () => { searchTerm = searchInput.value.toLowerCase(); renderTable(); });
+        document.querySelectorAll('#doctorsTable th').forEach(th => {
+            if (th.dataset.sort) {
+                th.style.cursor = 'pointer';
+                th.addEventListener('click', () => {
+                    if (sortColumn === th.dataset.sort) {
+                        sortDirection = sortDirection === 'asc' ? 'desc' : 'asc';
+                    } else {
+                        sortColumn = th.dataset.sort;
+                        sortDirection = 'asc';
+                    }
+                    renderTable();
+                });
+            }
+        });
+        renderTable();
+        document.getElementById('addDoctorBtn').onclick = showAddDoctorModal;
+    }
+
+    function showAddDoctorModal() {
+        const modal = document.getElementById('modalContent');
+        modal.innerHTML = `<h3>➕ Добавить врача</h3>
+            <div class="form-group"><label>ФИО *</label><input id="docFullName" placeholder="Иванов Иван Иванович"></div>
+            <div class="form-group"><label>Email *</label><input id="docEmail" type="email" placeholder="doctor@example.com"></div>
+            <div class="form-group"><label>Пароль *</label><input id="docPassword" type="password" placeholder="пароль"></div>
+            <div class="form-group"><label>Телефон</label><input id="docPhone" placeholder="+7 ..."></div>
+            <div class="form-group"><label>Специализация</label><input id="docSpec" placeholder="Офтальмолог"></div>
+            <div class="form-group"><label>Клиника</label><input id="docClinic" placeholder="Название клиники"></div>
+            <button class="btn" onclick="createDoctor()">Создать</button>
+            <button class="btn-outline btn" onclick="closeModal()">Отмена</button>`;
+        document.getElementById('modal').style.display = 'flex';
+    }
+
+    window.createDoctor = function() {
+        const full_name = document.getElementById('docFullName').value.trim();
+        const email = document.getElementById('docEmail').value.trim();
+        const password = document.getElementById('docPassword').value;
+        if (!full_name || !email || !password) {
+            showToast('Заполните обязательные поля', 'error');
+            return;
+        }
+        addDoctor({ full_name, email, password, phone: document.getElementById('docPhone').value, specialization: document.getElementById('docSpec').value, clinic: document.getElementById('docClinic').value });
+        showToast('Врач добавлен', 'success');
+        closeModal();
+        renderAdminView('doctors');
+    };
+
+    window.editDoctor = function(id) {
+        const doctors = getDoctors();
+        const doctor = doctors.find(d => d.id === id);
+        if (!doctor) return;
+        const modal = document.getElementById('modalContent');
+        modal.innerHTML = `<h3>✏️ Редактировать врача</h3>
+            <div class="form-group"><label>ФИО</label><input id="docFullName" value="${doctor.full_name}"></div>
+            <div class="form-group"><label>Email</label><input id="docEmail" value="${doctor.email}"></div>
+            <div class="form-group"><label>Телефон</label><input id="docPhone" value="${doctor.phone || ''}"></div>
+            <div class="form-group"><label>Специализация</label><input id="docSpec" value="${doctor.specialization || ''}"></div>
+            <div class="form-group"><label>Клиника</label><input id="docClinic" value="${doctor.clinic || ''}"></div>
+            <div class="form-group"><label>Новый пароль (оставьте пустым)</label><input id="docPassword" type="password"></div>
+            <button class="btn" onclick="saveDoctorEdit(${id})">Сохранить</button>
+            <button class="btn-outline btn" onclick="closeModal()">Отмена</button>`;
+        document.getElementById('modal').style.display = 'flex';
+    };
+
+    window.saveDoctorEdit = function(id) {
+        const data = {
+            full_name: document.getElementById('docFullName').value,
+            email: document.getElementById('docEmail').value,
+            phone: document.getElementById('docPhone').value,
+            specialization: document.getElementById('docSpec').value,
+            clinic: document.getElementById('docClinic').value
+        };
+        const newPass = document.getElementById('docPassword').value;
+        if (newPass) data.password = newPass;
+        updateDoctor(id, data);
+        showToast('Данные обновлены', 'success');
+        closeModal();
+        renderAdminView('doctors');
+    };
+
+    window.toggleDoctor = function(id, newStatus) {
+        toggleDoctorStatus(id, newStatus);
+        showToast(`Врач ${newStatus ? 'активирован' : 'заблокирован'}`, 'success');
+        renderAdminView('doctors');
+    };
+
+    // === УПРАВЛЕНИЕ САЛОНАМИ ===
+    function renderStores(container) {
+        let stores = getStores();
+        let sortColumn = 'id';
+        let sortDirection = 'asc';
+        let searchTerm = '';
+
+        function renderTable() {
+            let filtered = stores.filter(s => s.name.toLowerCase().includes(searchTerm));
+            filtered.sort((a,b) => {
+                let aVal = a[sortColumn], bVal = b[sortColumn];
+                if (sortColumn === 'name') { aVal = a.name; bVal = b.name; }
+                if (aVal < bVal) return sortDirection === 'asc' ? -1 : 1;
+                if (aVal > bVal) return sortDirection === 'asc' ? 1 : -1;
+                return 0;
+            });
+            const tbody = document.querySelector('#storesTable tbody');
+            tbody.innerHTML = filtered.map(s => `
+                <tr>
+                    <td>${s.id}</td>
+                    <td>${s.name}</td>
+                    <td>${s.address || '—'}</td>
+                    <td>
+                        <button class="btn-outline btn" style="padding:4px 12px;" onclick="editStore(${s.id})"><i class="fas fa-edit"></i></button>
+                        <button class="btn-outline btn" style="padding:4px 12px; margin-left:8px; background:#fee2e2;" onclick="deleteStoreConfirm(${s.id})"><i class="fas fa-trash"></i></button>
+                    </td>
+                </tr>
+            `).join('');
+            updateSortIndicators();
+        }
+
+        function updateSortIndicators() {
+            document.querySelectorAll('#storesTable th').forEach(th => {
+                th.classList.remove('sorted-asc', 'sorted-desc');
+                if (th.dataset.sort === sortColumn) {
+                    th.classList.add(sortDirection === 'asc' ? 'sorted-asc' : 'sorted-desc');
+                }
+            });
+        }
+
+        const html = `<div class="flex-between"><h2><i class="fas fa-store"></i> Салоны</h2><button class="btn" id="addStoreBtn">+ Добавить салон</button></div>
+        <div style="margin:20px 0;"><input type="text" id="searchStores" placeholder="Поиск по названию..." style="max-width:300px;"></div>
+        <div class="table-wrapper"><table id="storesTable"><thead><tr><th data-sort="id">ID</th><th data-sort="name">Название</th><th>Адрес</th><th>Действия</th></tr></thead><tbody></tbody></table></div>`;
+        container.innerHTML = html;
+        const searchInput = document.getElementById('searchStores');
+        searchInput.addEventListener('input', () => { searchTerm = searchInput.value.toLowerCase(); renderTable(); });
+        document.querySelectorAll('#storesTable th').forEach(th => {
+            if (th.dataset.sort) {
+                th.style.cursor = 'pointer';
+                th.addEventListener('click', () => {
+                    if (sortColumn === th.dataset.sort) {
+                        sortDirection = sortDirection === 'asc' ? 'desc' : 'asc';
+                    } else {
+                        sortColumn = th.dataset.sort;
+                        sortDirection = 'asc';
+                    }
+                    renderTable();
+                });
+            }
+        });
+        renderTable();
+        document.getElementById('addStoreBtn').onclick = showAddStoreModal;
+    }
+
+    function showAddStoreModal() {
+        const modal = document.getElementById('modalContent');
+        modal.innerHTML = `<h3>➕ Добавить салон</h3>
+            <div class="form-group"><label>Название *</label><input id="storeName" placeholder="Салон Центральный"></div>
+            <div class="form-group"><label>Адрес</label><input id="storeAddress" placeholder="ул. Ленина, 10"></div>
+            <button class="btn" onclick="createStore()">Создать</button>
+            <button class="btn-outline btn" onclick="closeModal()">Отмена</button>`;
+        document.getElementById('modal').style.display = 'flex';
+    }
+
+    window.createStore = function() {
+        const name = document.getElementById('storeName').value.trim();
+        if (!name) { showToast('Введите название', 'error'); return; }
+        addStore({ name, address: document.getElementById('storeAddress').value.trim() });
+        showToast('Салон добавлен', 'success');
+        closeModal();
+        renderAdminView('stores');
+    };
+
+    window.editStore = function(id) {
+        const stores = getStores();
+        const store = stores.find(s => s.id === id);
+        if (!store) return;
+        const modal = document.getElementById('modalContent');
+        modal.innerHTML = `<h3>✏️ Редактировать салон</h3>
+            <div class="form-group"><label>Название</label><input id="storeName" value="${store.name}"></div>
+            <div class="form-group"><label>Адрес</label><input id="storeAddress" value="${store.address || ''}"></div>
+            <button class="btn" onclick="saveStoreEdit(${id})">Сохранить</button>
+            <button class="btn-outline btn" onclick="closeModal()">Отмена</button>`;
+        document.getElementById('modal').style.display = 'flex';
+    };
+
+    window.saveStoreEdit = function(id) {
+        const name = document.getElementById('storeName').value.trim();
+        if (!name) { showToast('Введите название', 'error'); return; }
+        updateStore(id, { name, address: document.getElementById('storeAddress').value.trim() });
+        showToast('Салон обновлён', 'success');
+        closeModal();
+        renderAdminView('stores');
+    };
+
+    window.deleteStoreConfirm = function(id) {
+        if (confirm('Удалить салон? Это действие необратимо.')) {
+            deleteStore(id);
+            showToast('Салон удалён', 'success');
+            renderAdminView('stores');
+        }
+    };
+
+    function closeModal() { document.getElementById('modal').style.display = 'none'; }
+    window.closeModal = closeModal;
+
+    document.querySelectorAll('#adminNav .nav-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+            const view = btn.getAttribute('data-view');
+            if (view === 'logout') logout();
+            else {
+                document.querySelectorAll('#adminNav .nav-btn').forEach(b => b.classList.remove('active-nav'));
+                btn.classList.add('active-nav');
+                renderAdminView(view);
+            }
+        });
+    });
+
+    loadAdminProfile();
+    renderAdminView('doctors');
+</script>
+</body>
+</html>

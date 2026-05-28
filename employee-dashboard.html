@@ -1,0 +1,574 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
+    <title>Кабинет сотрудника | Cantilen</title>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,300;400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css">
+    <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+    <link rel="stylesheet" href="style.css">
+    <script src="common.js"></script>
+</head>
+<body>
+<div class="page">
+    <div class="app-header">
+        <div class="logo-row">
+            <div class="logo-area">
+                <div class="logo-icon"><i class="fas fa-store"></i></div>
+                <span class="logo-text">Cantilen Оптика</span>
+            </div>
+            <div class="user-tag" id="employeeUserTag"><i class="fas fa-id-badge"></i> Загрузка...</div>
+        </div>
+        <div class="nav-menu" id="employeeNav">
+            <button class="nav-btn active-nav" data-view="reception"><i class="fas fa-qrcode"></i> Приём рецепта</button>
+            <button class="nav-btn" data-view="orders"><i class="fas fa-clipboard-list"></i> Мои заказы</button>
+            <button class="nav-btn" data-view="patients"><i class="fas fa-users"></i> Список пациентов</button>
+            <button class="nav-btn" data-view="settings"><i class="fas fa-sliders-h"></i> Настройки</button>
+            <button class="nav-btn logout-btn" data-view="logout"><i class="fas fa-sign-out-alt"></i> Выйти</button>
+        </div>
+    </div>
+    <div class="main-content" id="employeeContent"></div>
+</div>
+<div id="modal" class="modal" onclick="if(event.target===this) closeModal()">
+    <div class="modal-content" id="modalContent"></div>
+</div>
+<script>
+    let currentEmployee = null;
+    let html5QrCode = null;
+
+    function checkAuth() {
+        const current = getCurrentUser();
+        if (!current || current.role !== 'optician') {
+            window.location.href = 'login-employee.html';
+            return false;
+        }
+        return true;
+    }
+
+    function loadEmployeeProfile() {
+        if (!checkAuth()) return;
+        const users = JSON.parse(localStorage.getItem('users')) || [];
+        const current = getCurrentUser();
+        currentEmployee = users.find(u => u.id === current.id);
+        if (!currentEmployee) window.location.href = 'login-employee.html';
+        else document.getElementById('employeeUserTag').innerHTML = `<i class="fas fa-id-badge"></i> ${currentEmployee.full_name} · ${currentEmployee.salon || 'Салон'}`;
+    }
+
+    function renderEmployeeView(view) {
+        const container = document.getElementById('employeeContent');
+        if (view === 'reception') renderReception(container);
+        else if (view === 'orders') renderOrders(container);
+        else if (view === 'patients') renderPatients(container);
+        else if (view === 'settings') renderSettings(container);
+        else if (view === 'logout') logout();
+    }
+
+    // ========== ПРИЁМ РЕЦЕПТА ==========
+    function renderReception(container) {
+        container.innerHTML = `
+            <div class="stats-grid">
+                <div class="stat-card"><i class="fas fa-qrcode" style="font-size:2rem;"></i> <h3>Сканировать QR</h3><p>Наведите камеру на QR-код пациента</p><button class="btn" id="startScannerBtn">Открыть сканер</button><div id="qrReader" style="margin-top:16px;"></div></div>
+                <div class="stat-card"><i class="fas fa-keyboard"></i> <h3>Ввести код вручную</h3><input id="manualCode" placeholder="6-значный код" maxlength="6" style="margin-bottom:12px;"><button class="btn" id="checkManualBtn">Проверить</button></div>
+            </div>
+            <div id="receptionResult"></div>
+        `;
+        document.getElementById('startScannerBtn').onclick = startScanner;
+        document.getElementById('checkManualBtn').onclick = () => {
+            const code = document.getElementById('manualCode').value.trim().toUpperCase();
+            if (code) checkCode(code);
+        };
+    }
+
+    function startScanner() {
+        if (html5QrCode) html5QrCode.stop().then(() => html5QrCode.clear()).catch(e=>{});
+        html5QrCode = new Html5Qrcode("qrReader");
+        html5QrCode.start({ facingMode: "environment" }, { fps: 10, qrbox: 250 }, (decodedText) => {
+            let code = decodedText;
+            if (decodedText.includes('code=')) { const match = decodedText.match(/[?&]code=([A-Z0-9]+)/i); if (match) code = match[1]; }
+            html5QrCode.stop().then(() => checkCode(code)).catch(e=>{});
+        }, (error) => {});
+    }
+
+    function checkCode(code) {
+        if (!code || code.length !== 6) { showToast('Введите корректный 6-значный код', 'error'); return; }
+        const resultDiv = document.getElementById('receptionResult');
+        resultDiv.innerHTML = '<div class="stat-card" style="text-align:center;"><span class="loader"></span> Проверка рецепта...</div>';
+        setTimeout(() => {
+            const prescriptions = JSON.parse(localStorage.getItem('prescriptions')) || [];
+            const patients = JSON.parse(localStorage.getItem('patients')) || [];
+            const p = prescriptions.find(p => p.unique_code === code);
+            if (!p) {
+                resultDiv.innerHTML = `<div class="stat-card"><h3>❌ Рецепт не найден</h3><p>Код ${code} не существует</p></div>`;
+                showToast(`Код ${code} не найден`, 'error');
+                setTimeout(() => { if (resultDiv) resultDiv.innerHTML = ''; }, 3000);
+                return;
+            }
+            const today = new Date().toISOString().slice(0,10);
+            if (p.valid_until < today) {
+                resultDiv.innerHTML = `<div class="stat-card"><h3>❌ Рецепт просрочен</h3><p>Срок истёк ${p.valid_until}</p></div>`;
+                showToast('Рецепт просрочен', 'error');
+                setTimeout(() => { if (resultDiv) resultDiv.innerHTML = ''; }, 3000);
+                return;
+            }
+            if (p.status === 'Принят в оптике' || p.status === 'Заказан' || p.status === 'Выкуплен') {
+                resultDiv.innerHTML = `<div class="stat-card"><h3>❌ Рецепт уже обработан</h3><p>Текущий статус: ${p.status}</p></div>`;
+                showToast(`Рецепт уже ${p.status}`, 'error');
+                setTimeout(() => { if (resultDiv) resultDiv.innerHTML = ''; }, 3000);
+                return;
+            }
+            if (p.status === 'Отказано') {
+                resultDiv.innerHTML = `<div class="stat-card"><h3>❌ Рецепт был отклонён</h3></div>`;
+                showToast('Рецепт отклонён', 'error');
+                setTimeout(() => { if (resultDiv) resultDiv.innerHTML = ''; }, 3000);
+                return;
+            }
+            const patient = patients.find(pat => pat.id === p.patient_id);
+            resultDiv.innerHTML = `<div class="stat-card" id="prescriptionCard">
+                <h2><i class="fas fa-check-circle"></i> Рецепт действителен</h2><hr>
+                <p><strong>№ пациента:</strong> ${p.patient_id}</p>
+                <p><strong>Пациент:</strong> ${patient ? patient.full_name : ''}</p>
+                <p><strong>Телефон:</strong> ${patient ? patient.phone : ''}</p>
+                <p><strong>Email:</strong> ${patient ? patient.email : ''}</p>
+                <p><strong>Параметры:</strong> Sph ${p.sph} | Cyl ${p.cyl} | Axis ${p.axis} | PD ${p.pd}</p>
+                <p><strong>Срок:</strong> до ${p.valid_until}</p>
+                <div style="margin-top:20px;">
+                    <button class="btn" onclick="acceptPrescription('${p.unique_code}')">Принять в работу</button>
+                    <button class="btn-danger btn" onclick="rejectPrescription('${p.unique_code}')">Отказать</button>
+                </div>
+            </div>`;
+        }, 300);
+    }
+
+    window.acceptPrescription = function(code) {
+        let prescriptions = JSON.parse(localStorage.getItem('prescriptions')) || [];
+        const idx = prescriptions.findIndex(p => p.unique_code === code);
+        if (idx === -1) return;
+        const presc = prescriptions[idx];
+        if (presc.status === 'Принят в оптике' || presc.status === 'Заказан' || presc.status === 'Выкуплен') {
+            showToast('Рецепт уже был принят ранее', 'error');
+            return;
+        }
+        presc.status = 'Принят в оптике';
+        localStorage.setItem('prescriptions', JSON.stringify(prescriptions));
+        const resultDiv = document.getElementById('receptionResult');
+        if (resultDiv) resultDiv.innerHTML = '';
+        document.getElementById('manualCode').value = '';
+        if (html5QrCode) html5QrCode.stop().catch(e=>console.log(e));
+        showToast(`Рецепт ${code} принят. Теперь можно создать заказ вручную.`, 'success');
+    };
+
+    window.rejectPrescription = function(code) {
+        const modal = document.getElementById('modalContent');
+        modal.innerHTML = `<h3>Отказ в рецепте</h3>
+            <div class="form-group"><label>Причина отказа (обязательно)</label><textarea id="rejectReason" rows="3" placeholder="Укажите причину..."></textarea></div>
+            <button class="btn" onclick="confirmReject('${code}')">Подтвердить отказ</button>
+            <button class="btn-outline btn" onclick="closeModal()">Отмена</button>`;
+        document.getElementById('modal').style.display = 'flex';
+    };
+    window.confirmReject = function(code) {
+        const reason = document.getElementById('rejectReason').value.trim();
+        if (!reason) { showToast('Укажите причину отказа', 'error'); return; }
+        let prescriptions = JSON.parse(localStorage.getItem('prescriptions')) || [];
+        const idx = prescriptions.findIndex(p => p.unique_code === code);
+        if (idx !== -1) {
+            prescriptions[idx].status = 'Отказано';
+            localStorage.setItem('prescriptions', JSON.stringify(prescriptions));
+        }
+        const resultDiv = document.getElementById('receptionResult');
+        if (resultDiv) {
+            resultDiv.innerHTML = `<div class="stat-card"><h3>❌ Рецепт отклонён</h3><p>Причина: ${reason}</p></div>`;
+        }
+        document.getElementById('manualCode').value = '';
+        if (html5QrCode) html5QrCode.stop().catch(e=>{});
+        showToast(`Рецепт ${code} отклонён`, 'error');
+        closeModal();
+        setTimeout(() => { if (resultDiv) resultDiv.innerHTML = ''; }, 3000);
+    };
+
+    // ========== МОИ ЗАКАЗЫ ==========
+    function renderOrders(container) {
+        let orders = JSON.parse(localStorage.getItem('orders')) || [];
+        const patients = JSON.parse(localStorage.getItem('patients')) || [];
+        const myOrders = orders.filter(o => o.optician_id === currentEmployee.id);
+        let sortColumn = 'created_at';
+        let sortDirection = 'desc';
+        let searchTerm = '';
+        let statusFilter = '';
+
+        function renderTable() {
+            let filtered = myOrders.filter(o => {
+                const patient = patients.find(p => p.id === o.patient_id);
+                const patientName = patient ? patient.full_name.toLowerCase() : '';
+                const patientIdStr = patient ? patient.id.toString() : '';
+                const matchSearch = patientName.includes(searchTerm) || patientIdStr.includes(searchTerm);
+                const matchStatus = statusFilter === '' || o.status === statusFilter;
+                return matchSearch && matchStatus;
+            });
+            filtered.sort((a,b) => {
+                let aVal, bVal;
+                if (sortColumn === 'patient_name') {
+                    const aPat = patients.find(p => p.id === a.patient_id);
+                    const bPat = patients.find(p => p.id === b.patient_id);
+                    aVal = aPat ? aPat.full_name : '';
+                    bVal = bPat ? bPat.full_name : '';
+                } else if (sortColumn === 'patient_id') {
+                    aVal = a.patient_id;
+                    bVal = b.patient_id;
+                } else if (sortColumn === 'status') {
+                    aVal = a.status;
+                    bVal = b.status;
+                } else if (sortColumn === 'created_at') {
+                    aVal = a.created_at;
+                    bVal = b.created_at;
+                } else if (sortColumn === 'order_number') {
+                    aVal = a.order_number;
+                    bVal = b.order_number;
+                } else if (sortColumn === 'amount') {
+                    aVal = a.amount || 0;
+                    bVal = b.amount || 0;
+                } else {
+                    aVal = a[sortColumn];
+                    bVal = b[sortColumn];
+                }
+                if (aVal < bVal) return sortDirection === 'asc' ? -1 : 1;
+                if (aVal > bVal) return sortDirection === 'asc' ? 1 : -1;
+                return 0;
+            });
+            const tbody = document.querySelector('#ordersTable tbody');
+            tbody.innerHTML = filtered.map(o => {
+                const patient = patients.find(p => p.id === o.patient_id);
+                const statusClass = o.status === 'Выкуплен' ? 'badge-success' : (o.status === 'Заказан' ? 'badge-warning' : 'badge-info');
+                return `<tr>
+                    <td>${o.order_number}</td>
+                    <td>${patient ? patient.id : '—'}</td>
+                    <td>${patient ? patient.full_name : '—'}</td>
+                    <td>${o.created_at}</td>
+                    <td><span class="badge ${statusClass}">${o.status}</span></td>
+                    <td><button class="btn-outline btn" style="padding:4px 12px;" onclick="showOrderDetails(${o.id})">Детали</button>
+                    <button class="btn-outline btn" style="padding:4px 12px; margin-left:8px;" onclick="editOrder(${o.id})">Редактировать</button></td>
+                </tr>`;
+            }).join('');
+            updateSortIndicators();
+        }
+
+        function updateSortIndicators() {
+            document.querySelectorAll('#ordersTable th').forEach(th => {
+                th.classList.remove('sorted-asc', 'sorted-desc');
+                if (th.dataset.sort === sortColumn) {
+                    th.classList.add(sortDirection === 'asc' ? 'sorted-asc' : 'sorted-desc');
+                }
+            });
+        }
+
+        const html = `<div class="flex-between"><h2><i class="fas fa-clipboard-list"></i> Мои заказы</h2><button class="btn" id="addOrderBtn">+ Добавить заказ</button></div>
+        <div style="margin:20px 0; display:flex; gap:16px; align-items:center;">
+            <input type="text" id="searchOrders" placeholder="Поиск по пациенту или № пациента..." style="max-width:300px;">
+            <div class="custom-select" id="statusFilterSelect">
+                <div class="custom-select-trigger">Все статусы</div>
+                <div class="custom-select-dropdown">
+                    <div class="custom-select-option" data-value="">Все статусы</div>
+                    <div class="custom-select-option" data-value="Принят в оптике"><span class="status-indicator info"></span> Принят в оптике</div>
+                    <div class="custom-select-option" data-value="Заказан"><span class="status-indicator warning"></span> Заказан</div>
+                    <div class="custom-select-option" data-value="Выкуплен"><span class="status-indicator success"></span> Выкуплен</div>
+                </div>
+            </div>
+        </div>
+        <div class="table-wrapper"><table id="ordersTable"><thead><tr><th data-sort="order_number">№ заказа</th><th data-sort="patient_id">№ пациента</th><th data-sort="patient_name">Пациент</th><th data-sort="created_at">Дата</th><th data-sort="status">Статус</th><th>Действия</th></tr></thead><tbody></tbody></table></div>`;
+        container.innerHTML = html;
+        const searchInput = document.getElementById('searchOrders');
+        searchInput.addEventListener('input', () => { searchTerm = searchInput.value.toLowerCase(); renderTable(); });
+        
+        const selectContainer = document.getElementById('statusFilterSelect');
+        const trigger = selectContainer.querySelector('.custom-select-trigger');
+        const dropdown = selectContainer.querySelector('.custom-select-dropdown');
+        const options = selectContainer.querySelectorAll('.custom-select-option');
+        trigger.addEventListener('click', () => dropdown.classList.toggle('show'));
+        document.addEventListener('click', (e) => {
+            if (!selectContainer.contains(e.target)) dropdown.classList.remove('show');
+        });
+        options.forEach(opt => {
+            opt.addEventListener('click', () => {
+                const val = opt.dataset.value;
+                statusFilter = val || '';
+                trigger.innerText = opt.innerText.trim();
+                options.forEach(o => o.classList.remove('selected'));
+                opt.classList.add('selected');
+                dropdown.classList.remove('show');
+                renderTable();
+            });
+        });
+        
+        document.querySelectorAll('#ordersTable th').forEach(th => {
+            if (th.dataset.sort) {
+                th.style.cursor = 'pointer';
+                th.addEventListener('click', () => {
+                    if (sortColumn === th.dataset.sort) {
+                        sortDirection = sortDirection === 'asc' ? 'desc' : 'asc';
+                    } else {
+                        sortColumn = th.dataset.sort;
+                        sortDirection = 'asc';
+                    }
+                    renderTable();
+                });
+            }
+        });
+        renderTable();
+        document.getElementById('addOrderBtn').onclick = showAddOrderModal;
+    }
+
+    function showAddOrderModal() {
+        const patients = JSON.parse(localStorage.getItem('patients')) || [];
+        const modal = document.getElementById('modalContent');
+        modal.innerHTML = `<h3>➕ Новый заказ</h3>
+            <div class="form-group"><label>Пациент (по № или ФИО)</label><select id="orderPatientId"><option value="">Выберите пациента</option>${patients.map(p => `<option value="${p.id}">${p.id} - ${p.full_name}</option>`).join('')}</select><button class="btn-outline btn" style="margin-top:8px;" onclick="quickAddPatient()">+ Новый пациент</button></div>
+            <div class="form-group"><label>Статус</label><select id="orderStatus"><option value="Принят в оптике">Принят в оптике</option><option value="Заказан">Заказан</option><option value="Выкуплен">Выкуплен</option></select></div>
+            <div class="form-group"><label>Заказ (что заказано) *</label><input type="text" id="orderItems" placeholder="Например: очки с диоптриями, линзы, оправа..."></div>
+            <div class="form-group"><label>Сумма (₽) *</label><input type="number" id="orderAmount" step="0.01" placeholder="0.00"></div>
+            <div class="form-group"><label>Комментарий</label><textarea id="orderComment" rows="3" placeholder="Дополнительная информация..."></textarea></div>
+            <button class="btn" onclick="createManualOrder()">Создать заказ</button>
+            <button class="btn-outline btn" onclick="closeModal()">Отмена</button>`;
+        document.getElementById('modal').style.display = 'flex';
+    }
+
+    window.quickAddPatient = function() {
+        const newName = prompt('Введите ФИО пациента');
+        if (!newName) return;
+        const newPhone = prompt('Телефон');
+        const newEmail = prompt('Email');
+        let patients = JSON.parse(localStorage.getItem('patients')) || [];
+        const newId = Date.now();
+        const newPatient = {
+            id: newId,
+            full_name: newName,
+            birth_date: '',
+            phone: newPhone || '',
+            email: newEmail || '',
+            created_at: new Date().toISOString().slice(0,10)
+        };
+        patients.push(newPatient);
+        localStorage.setItem('patients', JSON.stringify(patients));
+        showAddOrderModal();
+    };
+
+    window.createManualOrder = function() {
+        const patientId = document.getElementById('orderPatientId').value;
+        if (!patientId) { showToast('Выберите пациента', 'error'); return; }
+        const status = document.getElementById('orderStatus').value;
+        const items = document.getElementById('orderItems').value.trim();
+        const amount = parseFloat(document.getElementById('orderAmount').value);
+        const comment = document.getElementById('orderComment').value.trim();
+        if (!items || isNaN(amount) || amount <= 0) {
+            showToast('Заполните поля "Заказ" и "Сумма" корректно', 'error');
+            return;
+        }
+        const orders = JSON.parse(localStorage.getItem('orders')) || [];
+        const newOrder = {
+            id: Date.now(),
+            order_number: generateOrderNumber(),
+            patient_id: parseInt(patientId),
+            optician_id: currentEmployee.id,
+            prescription_id: null,
+            status: status,
+            items: items,
+            amount: amount,
+            comment: comment,
+            created_at: new Date().toISOString().slice(0,10)
+        };
+        orders.push(newOrder);
+        localStorage.setItem('orders', JSON.stringify(orders));
+        showToast(`Заказ №${newOrder.order_number} создан`, 'success');
+        closeModal();
+        renderEmployeeView('orders');
+    };
+
+    window.showOrderDetails = function(orderId) {
+        const orders = JSON.parse(localStorage.getItem('orders')) || [];
+        const patients = JSON.parse(localStorage.getItem('patients')) || [];
+        const order = orders.find(o => o.id === orderId);
+        if (!order) return;
+        const patient = patients.find(p => p.id === order.patient_id);
+        const statusClass = order.status === 'Выкуплен' ? 'badge-success' : (order.status === 'Заказан' ? 'badge-warning' : 'badge-info');
+        const modal = document.getElementById('modalContent');
+        modal.innerHTML = `
+            <div style="padding: 0 0 10px 0;">
+                <h3><i class="fas fa-shopping-cart"></i> Заказ №${order.order_number}</h3>
+                <hr>
+                <div style="background: #f9fafc; border-radius: 20px; padding: 16px; margin: 16px 0;">
+                    <p><strong><i class="fas fa-id-card"></i> № пациента:</strong> ${patient ? patient.id : '—'}</p>
+                    <p><strong><i class="fas fa-user"></i> Пациент:</strong> ${patient ? patient.full_name : '—'}</p>
+                    <p><strong><i class="fas fa-phone"></i> Телефон:</strong> ${patient ? patient.phone : '—'}</p>
+                    <p><strong><i class="fas fa-envelope"></i> Email:</strong> ${patient ? patient.email : '—'}</p>
+                </div>
+                <div style="display: flex; justify-content: space-between; flex-wrap: wrap; gap: 16px; margin: 16px 0;">
+                    <div style="background: #f9fafc; border-radius: 20px; padding: 12px 20px; flex:1;">
+                        <p><strong><i class="fas fa-tag"></i> Статус:</strong> <span class="badge ${statusClass}">${order.status}</span></p>
+                    </div>
+                    <div style="background: #f9fafc; border-radius: 20px; padding: 12px 20px; flex:1;">
+                        <p><strong><i class="fas fa-calendar-alt"></i> Дата создания:</strong> ${order.created_at}</p>
+                    </div>
+                </div>
+                <div style="background: #f9fafc; border-radius: 20px; padding: 16px; margin: 16px 0;">
+                    <p><strong><i class="fas fa-box"></i> Заказ:</strong> ${order.items || '—'}</p>
+                    <p><strong><i class="fas fa-ruble-sign"></i> Сумма:</strong> ${order.amount ? order.amount.toFixed(2) : '0.00'} ₽</p>
+                </div>
+                <div style="background: #f9fafc; border-radius: 20px; padding: 16px; margin: 16px 0;">
+                    <p><strong><i class="fas fa-comment"></i> Комментарий:</strong> ${order.comment || '—'}</p>
+                </div>
+                ${order.prescription_id ? `<p><strong><i class="fas fa-prescription-bottle"></i> Связан с рецептом:</strong> ${order.prescription_id}</p>` : ''}
+                <button class="btn" onclick="closeModal()" style="margin-top: 20px;">Закрыть</button>
+            </div>
+        `;
+        document.getElementById('modal').style.display = 'flex';
+    };
+
+    window.editOrder = function(orderId) {
+        const orders = JSON.parse(localStorage.getItem('orders')) || [];
+        const order = orders.find(o => o.id === orderId);
+        if (!order) return;
+        const modal = document.getElementById('modalContent');
+        modal.innerHTML = `<h3>Редактирование заказа №${order.order_number}</h3>
+            <div class="form-group"><label>Статус</label><select id="editStatus">${['Принят в оптике','Заказан','Выкуплен'].map(s => `<option ${order.status===s ? 'selected' : ''}>${s}</option>`).join('')}</select></div>
+            <div class="form-group"><label>Заказ</label><input type="text" id="editItems" value="${order.items || ''}"></div>
+            <div class="form-group"><label>Сумма (₽)</label><input type="number" step="0.01" id="editAmount" value="${order.amount || ''}"></div>
+            <div class="form-group"><label>Комментарий</label><textarea id="editComment" rows="3">${order.comment || ''}</textarea></div>
+            <button class="btn" onclick="saveOrderEdit(${order.id})">Сохранить</button>
+            <button class="btn-outline btn" onclick="closeModal()">Отмена</button>`;
+        document.getElementById('modal').style.display = 'flex';
+    };
+
+    window.saveOrderEdit = function(orderId) {
+        let orders = JSON.parse(localStorage.getItem('orders')) || [];
+        let prescriptions = JSON.parse(localStorage.getItem('prescriptions')) || [];
+        const idx = orders.findIndex(o => o.id === orderId);
+        if (idx === -1) return;
+        const newStatus = document.getElementById('editStatus').value;
+        const newItems = document.getElementById('editItems').value.trim();
+        const newAmount = parseFloat(document.getElementById('editAmount').value);
+        const newComment = document.getElementById('editComment').value.trim();
+        if (!newItems || isNaN(newAmount) || newAmount <= 0) {
+            showToast('Заполните поля "Заказ" и "Сумма" корректно', 'error');
+            return;
+        }
+        orders[idx].status = newStatus;
+        orders[idx].items = newItems;
+        orders[idx].amount = newAmount;
+        orders[idx].comment = newComment;
+        localStorage.setItem('orders', JSON.stringify(orders));
+        if (orders[idx].prescription_id) {
+            const pIdx = prescriptions.findIndex(p => p.id === orders[idx].prescription_id);
+            if (pIdx !== -1) {
+                prescriptions[pIdx].status = newStatus;
+                localStorage.setItem('prescriptions', JSON.stringify(prescriptions));
+            }
+        }
+        showToast('Заказ обновлён', 'success');
+        closeModal();
+        renderEmployeeView('orders');
+    };
+
+    // ========== СПИСОК ПАЦИЕНТОВ ==========
+    function renderPatients(container) {
+        const patients = JSON.parse(localStorage.getItem('patients')) || [];
+        container.innerHTML = `<h2><i class="fas fa-users"></i> Список пациентов</h2>
+        <input type="text" id="searchPatientsList" placeholder="Поиск по ФИО или № пациента..." style="margin:20px 0; max-width:300px;">
+        <div class="table-wrapper"><table id="patientsTable"><thead><tr><th>№ пациента</th><th>ФИО</th><th>Телефон</th><th>Email</th><th>Дата регистрации</th></tr></thead><tbody id="patientsTbody"></tbody></table></div>`;
+        const tbody = document.getElementById('patientsTbody');
+        function render() {
+            const search = document.getElementById('searchPatientsList').value.toLowerCase();
+            const filtered = patients.filter(p => p.full_name.toLowerCase().includes(search) || p.id.toString().includes(search));
+            tbody.innerHTML = filtered.map(p => `<tr>
+                <td>${p.id}</td>
+                <td>${p.full_name}</td>
+                <td>${p.phone || '—'}</td>
+                <td>${p.email || '—'}</td>
+                <td>${p.created_at || '—'}</td>
+            </tr>`).join('');
+        }
+        document.getElementById('searchPatientsList').addEventListener('input', render);
+        render();
+    }
+
+    // ========== НАСТРОЙКИ (с проверкой существования салона) ==========
+    function renderSettings(container) {
+        const stores = getStores();
+        // Если текущий салон сотрудника не существует в списке (был удалён), подставляем первый доступный
+        let currentSalon = currentEmployee.salon;
+        const salonExists = stores.some(s => s.name === currentSalon);
+        if (!salonExists && stores.length > 0) {
+            currentSalon = stores[0].name;
+            // Обновляем профиль сотрудника, чтобы сохранить актуальный салон
+            currentEmployee.salon = currentSalon;
+            const users = JSON.parse(localStorage.getItem('users')) || [];
+            const idx = users.findIndex(u => u.id === currentEmployee.id);
+            if (idx !== -1) {
+                users[idx].salon = currentSalon;
+                localStorage.setItem('users', JSON.stringify(users));
+                setCurrentUser(currentEmployee);
+            }
+            // обновляем user-tag
+            document.getElementById('employeeUserTag').innerHTML = `<i class="fas fa-id-badge"></i> ${currentEmployee.full_name} · ${currentSalon}`;
+        }
+        const salonOptions = stores.map(s => `<option ${currentSalon === s.name ? 'selected' : ''}>${s.name}</option>`).join('');
+        container.innerHTML = `<h2><i class="fas fa-sliders-h"></i> Настройки сотрудника</h2>
+        <div class="form-group"><label>Имя</label><input id="empFullName" value="${currentEmployee.full_name}"></div>
+        <div class="form-group"><label>Email</label><input id="empEmail" value="${currentEmployee.email}"></div>
+        <div class="form-group"><label>Телефон</label><input id="empPhone" value="${currentEmployee.phone || ''}"></div>
+        <div class="form-group"><label>Салон</label><select id="empSalon">${salonOptions}</select></div>
+        <div class="form-group"><label>Новый пароль (оставьте пустым)</label><input id="empNewPass" type="password"></div>
+        <button class="btn" onclick="saveEmployeeSettings()">Сохранить</button>`;
+    }
+
+    window.saveEmployeeSettings = function() {
+        const newName = document.getElementById('empFullName').value;
+        const newEmail = document.getElementById('empEmail').value;
+        const newPhone = document.getElementById('empPhone').value;
+        const newSalon = document.getElementById('empSalon').value;
+        const newPass = document.getElementById('empNewPass').value;
+
+        // Проверяем, существует ли выбранный салон в актуальном списке
+        const stores = getStores();
+        const salonExists = stores.some(s => s.name === newSalon);
+        if (!salonExists) {
+            showToast('Выбранный салон был удалён. Пожалуйста, выберите другой.', 'error');
+            renderEmployeeView('settings');
+            return;
+        }
+
+        const users = JSON.parse(localStorage.getItem('users')) || [];
+        const idx = users.findIndex(u => u.id === currentEmployee.id);
+        if (idx !== -1) {
+            users[idx].full_name = newName;
+            users[idx].email = newEmail;
+            users[idx].phone = newPhone;
+            users[idx].salon = newSalon;
+            if (newPass) users[idx].password = newPass;
+            localStorage.setItem('users', JSON.stringify(users));
+            currentEmployee = users[idx];
+            setCurrentUser(currentEmployee);
+            loadEmployeeProfile();
+            showToast('Настройки сохранены', 'success');
+            renderEmployeeView('settings');
+        }
+    };
+
+    function closeModal() { document.getElementById('modal').style.display = 'none'; }
+    window.closeModal = closeModal;
+
+    document.querySelectorAll('#employeeNav .nav-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+            const view = btn.getAttribute('data-view');
+            if (view === 'logout') logout();
+            else {
+                document.querySelectorAll('#employeeNav .nav-btn').forEach(b => b.classList.remove('active-nav'));
+                btn.classList.add('active-nav');
+                renderEmployeeView(view);
+            }
+        });
+    });
+
+    loadEmployeeProfile();
+    renderEmployeeView('reception');
+</script>
+</body>
+</html>

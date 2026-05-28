@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Вход сотрудника | Cantilen</title>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,300;400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css">
+    <link rel="stylesheet" href="style.css">
+    <script src="common.js"></script>
+</head>
+<body>
+<div class="page" style="max-width: 600px;">
+    <div class="app-header">
+        <div class="logo-row">
+            <div class="logo-area">
+                <div class="logo-icon"><i class="fas fa-store"></i></div>
+                <span class="logo-text">Cantilen Оптика</span>
+            </div>
+            <div class="user-tag"><i class="fas fa-id-badge"></i> Вход для сотрудника</div>
+        </div>
+    </div>
+    <div class="main-content">
+        <h2>Авторизация сотрудника</h2>
+        <p style="color: #5e7e93; margin-bottom: 16px;">Введите любой email и пароль — выполняется вход или регистрация</p>
+        <div class="form-group" style="margin-top: 24px;">
+            <label>Логин (email)</label>
+            <input type="email" id="loginEmail" placeholder="optician@example.com" value="optician@example.com">
+        </div>
+        <div class="form-group">
+            <label>Пароль</label>
+            <input type="password" id="loginPassword" placeholder="любой пароль" value="123">
+        </div>
+        <button class="btn" style="width: 100%;" onclick="doLogin()">Войти / Зарегистрироваться <i class="fas fa-arrow-right"></i></button>
+        <div style="text-align: center; margin-top: 20px;">
+            <button class="btn-outline btn" onclick="location.href='index.html'">← На главную</button>
+        </div>
+    </div>
+</div>
+<script>
+    function doLogin() {
+        const email = document.getElementById('loginEmail').value.trim();
+        const password = document.getElementById('loginPassword').value;
+        if (!email) { showToast('Введите email', 'error'); return; }
+        let users = JSON.parse(localStorage.getItem('users')) || [];
+        let user = users.find(u => u.email === email && u.role === 'optician');
+        if (!user) {
+            const stores = JSON.parse(localStorage.getItem('stores')) || [];
+            const defaultSalon = stores.length ? stores[0].name : 'Салон Центральный';
+            const newId = Date.now();
+            user = {
+                id: newId, email: email, password: password,
+                full_name: email.split('@')[0], role: 'optician',
+                phone: '', salon: defaultSalon, is_active: true
+            };
+            users.push(user);
+            localStorage.setItem('users', JSON.stringify(users));
+            showToast('Новый сотрудник зарегистрирован', 'success');
+        } else {
+            showToast(`Добро пожаловать, ${user.full_name}`, 'success');
+        }
+        setCurrentUser(user);
+        window.location.href = 'employee-dashboard.html';
+    }
+</script>
+</body>
+</html>

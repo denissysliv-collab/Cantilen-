@@ -1,0 +1,395 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Кабинет врача | Cantilen</title>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,300;400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css">
+    <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
+    <link rel="stylesheet" href="style.css">
+    <script src="common.js"></script>
+</head>
+<body>
+<div class="page">
+    <div class="app-header">
+        <div class="logo-row">
+            <div class="logo-area">
+                <div class="logo-icon"><i class="fas fa-eye"></i></div>
+                <span class="logo-text">Cantilen</span>
+            </div>
+            <div class="user-tag" id="doctorUserTag"><i class="fas fa-stethoscope"></i> Загрузка...</div>
+        </div>
+        <div class="nav-menu" id="doctorNav">
+            <button class="nav-btn active-nav" data-view="recipes"><i class="fas fa-prescription-bottle"></i> Мои рецепты</button>
+            <button class="nav-btn" data-view="patients"><i class="fas fa-users"></i> Список пациентов</button>
+            <button class="nav-btn" data-view="create"><i class="fas fa-plus-circle"></i> Создать рецепт</button>
+            <button class="nav-btn" data-view="settings"><i class="fas fa-sliders-h"></i> Настройки</button>
+            <button class="nav-btn" data-view="profile"><i class="fas fa-user-circle"></i> Профиль</button>
+            <button class="nav-btn logout-btn" data-view="logout"><i class="fas fa-sign-out-alt"></i> Выйти</button>
+        </div>
+    </div>
+    <div class="main-content" id="doctorContent"></div>
+</div>
+<div id="modal" class="modal" onclick="if(event.target===this) closeModal()">
+    <div class="modal-content" id="modalContent"></div>
+</div>
+<script>
+    let currentDoctor = null;
+    function checkAuth() {
+        const current = getCurrentUser();
+        if (!current || current.role !== 'doctor') { window.location.href = 'login-doctor.html'; return false; }
+        return true;
+    }
+    function loadDoctorProfile() {
+        if (!checkAuth()) return;
+        const users = JSON.parse(localStorage.getItem('users')) || [];
+        const current = getCurrentUser();
+        currentDoctor = users.find(u => u.id === current.id);
+        if (!currentDoctor) window.location.href = 'login-doctor.html';
+        else document.getElementById('doctorUserTag').innerHTML = `<i class="fas fa-stethoscope"></i> ${currentDoctor.full_name} · ${currentDoctor.specialization || 'Офтальмолог'}`;
+    }
+    function renderDoctorView(view) {
+        const container = document.getElementById('doctorContent');
+        if (view === 'recipes') renderRecipes(container);
+        else if (view === 'patients') renderPatients(container);
+        else if (view === 'create') renderCreateForm(container);
+        else if (view === 'settings') renderSettings(container);
+        else if (view === 'profile') renderProfile(container);
+        else if (view === 'logout') logout();
+    }
+    function renderRecipes(container) {
+        const prescriptions = JSON.parse(localStorage.getItem('prescriptions')) || [];
+        const patients = JSON.parse(localStorage.getItem('patients')) || [];
+        let myPrescriptions = prescriptions.filter(p => p.doctor_id === currentDoctor.id);
+        const today = new Date().toISOString().slice(0,10);
+        let updated = false;
+        myPrescriptions.forEach(p => {
+            if (p.valid_until && p.valid_until < today && p.status !== 'Просрочен' && p.status !== 'Выкуплен') {
+                p.status = 'Просрочен';
+                updated = true;
+            }
+        });
+        if (updated) localStorage.setItem('prescriptions', JSON.stringify(prescriptions));
+
+        let sortColumn = 'created_at';
+        let sortDirection = 'desc';
+        let searchTerm = '';
+        let statusFilter = '';
+
+        function renderTable() {
+            let filtered = myPrescriptions.filter(p => {
+                const patient = patients.find(pat => pat.id === p.patient_id);
+                const patientName = patient ? patient.full_name.toLowerCase() : '';
+                const patientIdStr = patient ? patient.id.toString() : '';
+                const matchSearch = patientName.includes(searchTerm) || p.unique_code.toLowerCase().includes(searchTerm) || patientIdStr.includes(searchTerm);
+                const matchStatus = statusFilter === '' || p.status === statusFilter;
+                return matchSearch && matchStatus;
+            });
+            filtered.sort((a,b) => {
+                let aVal, bVal;
+                if (sortColumn === 'patient_name') {
+                    const aPat = patients.find(p => p.id === a.patient_id);
+                    const bPat = patients.find(p => p.id === b.patient_id);
+                    aVal = aPat ? aPat.full_name : '';
+                    bVal = bPat ? bPat.full_name : '';
+                } else if (sortColumn === 'patient_id') {
+                    aVal = a.patient_id;
+                    bVal = b.patient_id;
+                } else if (sortColumn === 'status') {
+                    aVal = a.status;
+                    bVal = b.status;
+                } else if (sortColumn === 'created_at') {
+                    aVal = a.created_at;
+                    bVal = b.created_at;
+                } else {
+                    aVal = a[sortColumn];
+                    bVal = b[sortColumn];
+                }
+                if (aVal < bVal) return sortDirection === 'asc' ? -1 : 1;
+                if (aVal > bVal) return sortDirection === 'asc' ? 1 : -1;
+                return 0;
+            });
+            const tbody = document.querySelector('#recipesTable tbody');
+            tbody.innerHTML = filtered.map(p => {
+                const patient = patients.find(pat => pat.id === p.patient_id);
+                const patientName = patient ? patient.full_name : 'Неизвестно';
+                const params = `Sph ${p.sph} ${p.cyl !== 0 ? `Cyl ${p.cyl}` : ''}`;
+                let statusClass = '';
+                if (p.status === 'Выкуплен') statusClass = 'badge-success';
+                else if (p.status === 'Просрочен') statusClass = 'badge-danger';
+                else if (p.status === 'Принят в оптике') statusClass = 'badge-info';
+                else statusClass = 'badge-warning';
+                return `<tr>
+                    <td>${p.patient_id}</td>
+                    <td>${patientName}</td>
+                    <td>${p.created_at}</td>
+                    <td>${params}</td>
+                    <td><span class="badge ${statusClass}">${p.status}</span></td>
+                    <td><button class="btn-outline btn" style="padding:6px 14px;" onclick="showPrescriptionDetails(${p.id})">Подробнее</button>
+                    <button class="btn-outline btn" style="padding:6px 14px; margin-left:8px;" onclick="showQrCode('${p.unique_code}')">QR/код</button></td>
+                </tr>`;
+            }).join('');
+            updateSortIndicators();
+        }
+
+        function updateSortIndicators() {
+            document.querySelectorAll('#recipesTable th').forEach(th => {
+                th.classList.remove('sorted-asc', 'sorted-desc');
+                if (th.dataset.sort === sortColumn) {
+                    th.classList.add(sortDirection === 'asc' ? 'sorted-asc' : 'sorted-desc');
+                }
+            });
+        }
+
+        const html = `<div class="flex-between"><h2><i class="fas fa-prescription-bottle"></i> Мои рецепты</h2><button class="btn" onclick="renderDoctorView('create')">+ Создать рецепт</button></div>
+        <div style="margin:20px 0; display:flex; gap:16px; align-items:center;">
+            <input type="text" id="searchRecipes" placeholder="Поиск по пациенту или № пациента..." style="max-width:300px;">
+            <div class="custom-select" id="statusFilterSelect">
+                <div class="custom-select-trigger">Все статусы</div>
+                <div class="custom-select-dropdown">
+                    <div class="custom-select-option" data-value="">Все статусы</div>
+                    <div class="custom-select-option" data-value="Передан пациенту"><span class="status-indicator warning"></span> Передан пациенту</div>
+                    <div class="custom-select-option" data-value="Принят в оптике"><span class="status-indicator info"></span> Принят в оптике</div>
+                    <div class="custom-select-option" data-value="Заказан"><span class="status-indicator warning"></span> Заказан</div>
+                    <div class="custom-select-option" data-value="Выкуплен"><span class="status-indicator success"></span> Выкуплен</div>
+                    <div class="custom-select-option" data-value="Просрочен"><span class="status-indicator danger"></span> Просрочен</div>
+                    <div class="custom-select-option" data-value="Отказано"><span class="status-indicator danger"></span> Отказано</div>
+                </div>
+            </div>
+        </div>
+        <div class="table-wrapper"><table id="recipesTable"><thead><tr><th data-sort="patient_id">№ пациента</th><th data-sort="patient_name">Пациент</th><th data-sort="created_at">Дата</th><th data-sort="sph">Параметры</th><th data-sort="status">Статус</th><th>Действия</th></tr></thead><tbody></tbody></tr></div>`;
+        container.innerHTML = html;
+        
+        const selectContainer = document.getElementById('statusFilterSelect');
+        const trigger = selectContainer.querySelector('.custom-select-trigger');
+        const dropdown = selectContainer.querySelector('.custom-select-dropdown');
+        const options = selectContainer.querySelectorAll('.custom-select-option');
+        trigger.addEventListener('click', () => dropdown.classList.toggle('show'));
+        document.addEventListener('click', (e) => {
+            if (!selectContainer.contains(e.target)) dropdown.classList.remove('show');
+        });
+        options.forEach(opt => {
+            opt.addEventListener('click', () => {
+                const val = opt.dataset.value;
+                statusFilter = val || '';
+                trigger.innerText = opt.innerText.trim();
+                options.forEach(o => o.classList.remove('selected'));
+                opt.classList.add('selected');
+                dropdown.classList.remove('show');
+                renderTable();
+            });
+        });
+
+        const searchInput = document.getElementById('searchRecipes');
+        searchInput.addEventListener('input', () => { searchTerm = searchInput.value.toLowerCase(); renderTable(); });
+        
+        document.querySelectorAll('#recipesTable th').forEach(th => {
+            if (th.dataset.sort) {
+                th.style.cursor = 'pointer';
+                th.addEventListener('click', () => {
+                    if (sortColumn === th.dataset.sort) {
+                        sortDirection = sortDirection === 'asc' ? 'desc' : 'asc';
+                    } else {
+                        sortColumn = th.dataset.sort;
+                        sortDirection = 'asc';
+                    }
+                    renderTable();
+                });
+            }
+        });
+        renderTable();
+    }
+
+    function showPrescriptionDetails(id) {
+        const prescriptions = JSON.parse(localStorage.getItem('prescriptions')) || [];
+        const patients = JSON.parse(localStorage.getItem('patients')) || [];
+        const p = prescriptions.find(pr => pr.id === id);
+        if (!p) return;
+        const patient = patients.find(pat => pat.id === p.patient_id);
+        const modal = document.getElementById('modalContent');
+        modal.innerHTML = `<h3>Детали рецепта</h3><p><strong>№ пациента:</strong> ${p.patient_id}</p><p><strong>Пациент:</strong> ${patient ? patient.full_name : ''}</p><p><strong>Телефон:</strong> ${patient ? patient.phone : ''}</p><p><strong>Sph:</strong> ${p.sph} | <strong>Cyl:</strong> ${p.cyl} | <strong>Axis:</strong> ${p.axis} | <strong>PD:</strong> ${p.pd}</p><p><strong>Срок действия:</strong> до ${p.valid_until}</p><p><strong>Статус:</strong> ${p.status}</p><button class="btn" style="margin-top:16px" onclick="closeModal()">Закрыть</button>`;
+        document.getElementById('modal').style.display = 'flex';
+    }
+    window.showQrCode = function(code) {
+        const modal = document.getElementById('modalContent');
+        const url = `${window.location.origin}${window.location.pathname.replace('doctor-dashboard.html', 'patient-view.html')}?code=${code}`;
+        modal.innerHTML = `<h3>QR-код и цифровой код</h3><div style="text-align:center;"><div id="qrCodeDiv"></div></div><p style="text-align:center; font-size:1.5rem;">${code}</p><button class="btn" onclick="closeModal()">Закрыть</button>`;
+        document.getElementById('modal').style.display = 'flex';
+        new QRCode(document.getElementById('qrCodeDiv'), { text: url, width: 200, height: 200 });
+    };
+    function renderPatients(container) {
+        const patients = JSON.parse(localStorage.getItem('patients')) || [];
+        const prescriptions = JSON.parse(localStorage.getItem('prescriptions')) || [];
+        const myPatientsIds = [...new Set(prescriptions.filter(p => p.doctor_id === currentDoctor.id).map(p => p.patient_id))];
+        const myPatients = patients.filter(p => myPatientsIds.includes(p.id));
+        container.innerHTML = `<h2><i class="fas fa-users"></i> Список пациентов</h2><input type="text" id="searchPatients" placeholder="Поиск по ФИО или № пациента..." style="margin:20px 0; max-width:300px;"><div class="table-wrapper"><table id="patientsTable"><thead><tr><th data-sort="id">№ пациента</th><th data-sort="full_name">ФИО</th><th data-sort="birth_date">Дата рождения</th><th data-sort="last_visit">Последний визит</th></tr></thead><tbody id="patientsTbody"></tbody></table></div>`;
+        const tbody = document.getElementById('patientsTbody');
+        let sortColumn = 'id';
+        let sortDirection = 'asc';
+        let searchTerm = '';
+        function render() {
+            let filtered = myPatients.filter(p => {
+                const matchId = p.id.toString().includes(searchTerm);
+                const matchName = p.full_name.toLowerCase().includes(searchTerm);
+                return matchId || matchName;
+            });
+            filtered.sort((a,b) => {
+                let aVal, bVal;
+                if (sortColumn === 'id') { aVal = a.id; bVal = b.id; }
+                else if (sortColumn === 'full_name') { aVal = a.full_name; bVal = b.full_name; }
+                else if (sortColumn === 'birth_date') { aVal = a.birth_date || ''; bVal = b.birth_date || ''; }
+                else if (sortColumn === 'last_visit') {
+                    const lastA = prescriptions.filter(rx => rx.patient_id === a.id && rx.doctor_id === currentDoctor.id).sort((x,y)=>new Date(y.created_at)-new Date(x.created_at))[0];
+                    const lastB = prescriptions.filter(rx => rx.patient_id === b.id && rx.doctor_id === currentDoctor.id).sort((x,y)=>new Date(y.created_at)-new Date(x.created_at))[0];
+                    aVal = lastA ? lastA.created_at : '';
+                    bVal = lastB ? lastB.created_at : '';
+                } else { aVal = a[sortColumn]; bVal = b[sortColumn]; }
+                if (aVal < bVal) return sortDirection === 'asc' ? -1 : 1;
+                if (aVal > bVal) return sortDirection === 'asc' ? 1 : -1;
+                return 0;
+            });
+            tbody.innerHTML = filtered.map(p => {
+                const lastRx = prescriptions.filter(rx => rx.patient_id === p.id && rx.doctor_id === currentDoctor.id).sort((a,b)=>new Date(b.created_at)-new Date(a.created_at))[0];
+                return `<tr>
+                    <td>${p.id}</td>
+                    <td>${p.full_name}</td>
+                    <td>${p.birth_date || '—'}</td>
+                    <td>${lastRx ? lastRx.created_at : '—'}</td>
+                </tr>`;
+            }).join('');
+            document.querySelectorAll('#patientsTable th').forEach(th => {
+                th.classList.remove('sorted-asc', 'sorted-desc');
+                if (th.dataset.sort === sortColumn) {
+                    th.classList.add(sortDirection === 'asc' ? 'sorted-asc' : 'sorted-desc');
+                }
+            });
+        }
+        document.getElementById('searchPatients').addEventListener('input', (e) => { searchTerm = e.target.value.toLowerCase(); render(); });
+        document.querySelectorAll('#patientsTable th').forEach(th => {
+            if (th.dataset.sort) {
+                th.style.cursor = 'pointer';
+                th.addEventListener('click', () => {
+                    if (sortColumn === th.dataset.sort) {
+                        sortDirection = sortDirection === 'asc' ? 'desc' : 'asc';
+                    } else {
+                        sortColumn = th.dataset.sort;
+                        sortDirection = 'asc';
+                    }
+                    render();
+                });
+            }
+        });
+        render();
+    }
+    function renderCreateForm(container) {
+        const today = new Date();
+        const oneYearLater = new Date(today);
+        oneYearLater.setFullYear(today.getFullYear() + 1);
+        const defaultValidUntil = oneYearLater.toISOString().slice(0,10);
+        container.innerHTML = `<h2><i class="fas fa-plus-circle"></i> Создание нового рецепта</h2>
+        <div style="display:flex; gap:16px; margin-bottom:20px;"><span class="badge" style="background:#1e6f5c; color:white;">1. Пациент</span><span class="badge">2. Параметры</span><span class="badge">3. Подпись</span></div>
+        <div class="stats-grid"><div style="flex:1;"><label>ФИО</label><input id="patName" value="Иванов Иван Иванович"></div><div style="flex:1;"><label>Дата рождения</label><input id="patBirth" type="date" value="1980-05-15"></div></div>
+        <div class="stats-grid"><div style="flex:1;"><label>Телефон</label><input id="patPhone" value="+7 999 123-45-67"></div><div style="flex:1;"><label>Email</label><input id="patEmail" value="ivanov@example.com"></div></div>
+        <div class="stats-grid"><div><label>Sph</label><input id="sph" type="number" step="0.25" value="-2.00"></div><div><label>Cyl</label><input id="cyl" type="number" step="0.25" value="-0.75"></div><div><label>Axis</label><input id="axis" type="number" value="90"></div><div><label>Add</label><input id="add" type="number" step="0.25" value="0"></div><div><label>PD</label><input id="pd" type="number" value="64"></div></div>
+        <div><label>Срок действия</label><input id="validUntil" type="date" value="${defaultValidUntil}"></div>
+        <div style="margin-top:32px;"><button class="btn" onclick="createPrescription()"><i class="fas fa-signature"></i> Подписать УКЭП</button></div>`;
+    }
+    window.createPrescription = function() {
+        const btn = document.querySelector('#doctorContent .btn[onclick="createPrescription()"]');
+        if (btn) {
+            btn.disabled = true;
+            btn.innerHTML = '<span class="loader"></span> Подписание...';
+        }
+        setTimeout(async () => {
+            try {
+                const patientData = {
+                    full_name: document.getElementById('patName').value.trim(),
+                    birth_date: document.getElementById('patBirth').value,
+                    phone: document.getElementById('patPhone').value.trim(),
+                    email: document.getElementById('patEmail').value.trim()
+                };
+                const sph = parseFloat(document.getElementById('sph').value);
+                const cyl = parseFloat(document.getElementById('cyl').value);
+                const axis = parseInt(document.getElementById('axis').value);
+                const add = parseFloat(document.getElementById('add').value);
+                const pd = parseInt(document.getElementById('pd').value);
+                let validUntil = document.getElementById('validUntil').value;
+                if (!validUntil) {
+                    const today = new Date();
+                    const nextYear = new Date(today);
+                    nextYear.setFullYear(today.getFullYear() + 1);
+                    validUntil = nextYear.toISOString().slice(0,10);
+                }
+                if (!patientData.full_name || isNaN(sph) || isNaN(cyl) || isNaN(axis) || isNaN(add) || isNaN(pd)) {
+                    showToast('Заполните все поля!', 'error');
+                    if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fas fa-signature"></i> Подписать УКЭП'; }
+                    return;
+                }
+                let patients = JSON.parse(localStorage.getItem('patients')) || [];
+                let existing = patients.find(p => p.full_name === patientData.full_name && p.birth_date === patientData.birth_date);
+                let patientId;
+                if (existing) {
+                    patientId = existing.id;
+                    existing.phone = patientData.phone;
+                    existing.email = patientData.email;
+                } else {
+                    patientId = Date.now();
+                    patients.push({ id: patientId, ...patientData, created_at: new Date().toISOString().slice(0,10) });
+                }
+                localStorage.setItem('patients', JSON.stringify(patients));
+                const unique_code = generatePrescriptionCode();
+                const newPrescription = {
+                    id: Date.now(),
+                    unique_code: unique_code,
+                    patient_id: patientId,
+                    doctor_id: currentDoctor.id,
+                    sph, cyl, axis, add, pd,
+                    valid_until: validUntil,
+                    status: 'Передан пациенту',
+                    created_at: new Date().toISOString().slice(0,10)
+                };
+                const prescriptions = JSON.parse(localStorage.getItem('prescriptions')) || [];
+                prescriptions.push(newPrescription);
+                localStorage.setItem('prescriptions', JSON.stringify(prescriptions));
+                showQrCode(unique_code);
+                renderDoctorView('recipes');
+                showToast(`Рецепт ${unique_code} успешно создан!`, 'success');
+            } catch(e) {
+                showToast('Ошибка при создании рецепта', 'error');
+            } finally {
+                if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fas fa-signature"></i> Подписать УКЭП'; }
+            }
+        }, 50);
+    };
+    function renderSettings(container) {
+        container.innerHTML = `<h2><i class="fas fa-sliders-h"></i> Настройки</h2><div class="form-group"><label>Имя</label><input id="fullName" value="${currentDoctor.full_name}"></div><div class="form-group"><label>Email</label><input id="email" value="${currentDoctor.email}"></div><div class="form-group"><label>Телефон</label><input id="phone" value="${currentDoctor.phone || ''}"></div><div class="form-group"><label>Специализация</label><input id="spec" value="${currentDoctor.specialization || ''}"></div><div class="form-group"><label>Клиника</label><input id="clinic" value="${currentDoctor.clinic || ''}"></div><div class="form-group"><label>Новый пароль</label><input id="newPass" type="password"></div><button class="btn" onclick="saveDoctorSettings()">Сохранить</button>`;
+    }
+    window.saveDoctorSettings = function() {
+        const users = JSON.parse(localStorage.getItem('users')) || [];
+        const idx = users.findIndex(u => u.id === currentDoctor.id);
+        if (idx !== -1) {
+            users[idx].full_name = document.getElementById('fullName').value;
+            users[idx].email = document.getElementById('email').value;
+            users[idx].phone = document.getElementById('phone').value;
+            users[idx].specialization = document.getElementById('spec').value;
+            users[idx].clinic = document.getElementById('clinic').value;
+            if (document.getElementById('newPass').value) users[idx].password = document.getElementById('newPass').value;
+            localStorage.setItem('users', JSON.stringify(users));
+            currentDoctor = users[idx];
+            setCurrentUser(currentDoctor);
+            loadDoctorProfile();
+            showToast('Настройки сохранены', 'success');
+            renderDoctorView('settings');
+        }
+    };
+    function renderProfile(container) {
+        container.innerHTML = `<h2>Профиль врача</h2><div class="stat-card"><p><strong>${currentDoctor.full_name}</strong></p><p>${currentDoctor.specialization || 'Офтальмолог'}</p><p>${currentDoctor.email}</p><p>${currentDoctor.phone || ''}</p></div>`;
+    }
+    function closeModal() { document.getElementById('modal').style.display = 'none'; }
+    document.querySelectorAll('#doctorNav .nav-btn').forEach(btn => btn.addEventListener('click', () => { const view = btn.getAttribute('data-view'); if (view === 'logout') logout(); else { document.querySelectorAll('#doctorNav .nav-btn').forEach(b => b.classList.remove('active-nav')); btn.classList.add('active-nav'); renderDoctorView(view); } }));
+    loadDoctorProfile();
+    renderDoctorView('recipes');
+</script>
+</body>
+</html>

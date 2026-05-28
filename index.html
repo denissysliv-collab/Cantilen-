@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Cantilen - Электронные рецепты</title>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,300;400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css">
+    <link rel="stylesheet" href="style.css">
+    <script src="common.js"></script>
+</head>
+<body>
+<div class="page">
+    <div class="app-header">
+        <div class="logo-row">
+            <div class="logo-area">
+                <div class="logo-icon"><i class="fas fa-eye"></i></div>
+                <span class="logo-text">Cantilen</span>
+            </div>
+            <div class="user-tag"><i class="fas fa-shield-alt"></i> Юридически значимый электронный рецепт</div>
+        </div>
+    </div>
+    <div class="main-content" style="text-align: center;">
+        <h2 style="margin-bottom: 16px;">Электронные рецепты для оптики</h2>
+        <p style="color: #5e7e93; margin-bottom: 40px;">Вход для врачей и сотрудников сети «Cantilen»</p>
+        <div class="role-grid">
+            <div class="role-card" onclick="location.href='login-doctor.html'">
+                <i class="fas fa-user-md" style="font-size: 3.5rem; color:#1e6f5c;"></i>
+                <h3 style="margin: 20px 0 12px;">Врач</h3>
+                <p style="color: #5e7e93;">Выписка рецептов, УКЭП, отслеживание статусов</p>
+                <button class="btn" style="margin-top: 28px;">Вход для врача →</button>
+            </div>
+            <div class="role-card" onclick="location.href='login-employee.html'">
+                <i class="fas fa-store" style="font-size: 3.5rem; color:#289672;"></i>
+                <h3 style="margin: 20px 0 12px;">Сотрудник оптики</h3>
+                <p style="color: #5e7e93;">Приём рецептов, сканирование QR, проверка кода</p>
+                <button class="btn" style="margin-top: 28px;">Вход для сотрудника →</button>
+            </div>
+        </div>
+    </div>
+</div>
+<script>initData();</script>
+</body>
+</html>
